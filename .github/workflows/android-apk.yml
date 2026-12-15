@@ -1,12 +1,11 @@
 
+
 name: Tahweelati APK Builder
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
 
 permissions:
   contents: read
@@ -19,37 +18,63 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK
+      - name: Extract Android Project
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y unzip
+
+          mkdir -p source
+          unzip -q Tahweelati_CloudBuild_v1.5_source.zip -d source
+
+          echo "Extracted project files:"
+          find source -maxdepth 4 -type f | head -100
+
+      - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Locate and Build Android Project
+      - name: Locate Gradle Wrapper
+        id: locate
         run: |
-          WRAPPER=$(find . -type f -name gradlew -print -quit)
+          WRAPPER=$(find source -type f -name gradlew -print -quit)
 
           if [ -z "$WRAPPER" ]; then
-            echo "ERROR: gradlew was not found."
-            echo "Project files:"
-            find . -maxdepth 5 -type f | head -200
+            echo "Gradle wrapper is missing from the ZIP."
+            echo "Gradle project files:"
+            find source -type f \( \
+              -name "settings.gradle" -o \
+              -name "settings.gradle.kts" -o \
+              -name "build.gradle" -o \
+              -name "build.gradle.kts" -o \
+              -name "gradle-wrapper.properties" \
+            \)
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$WRAPPER")
-          echo "Project directory: $PROJECT_DIR"
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
 
-          chmod +x "$WRAPPER"
-          cd "$PROJECT_DIR"
-          "$GITHUB_WORKSPACE/$WRAPPER" assembleDebug
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
 
-      - name: Find and Rename APK
+      - name: Build APK
+        working-directory: ${{ steps.locate.outputs.project_dir }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleDebug
+
+      - name: Prepare APK
         run: |
           mkdir -p release
-          APK=$(find . -type f -path "*/build/outputs/apk/*/*.apk" -print -quit)
+
+          APK=$(find source -type f \
+            -path "*/build/outputs/apk/*/*.apk" \
+            -print -quit)
 
           if [ -z "$APK" ]; then
-            echo "APK not found"
+            echo "APK file was not generated."
             exit 1
           fi
 
@@ -58,7 +83,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Tahweelati-Pro-APK
+          name: Tahweelati-Pro
           path: release/Tahweelati-Pro.apk
           retention-days: 30
-          
