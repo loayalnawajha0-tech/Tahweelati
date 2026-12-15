@@ -4,9 +4,7 @@ name: Tahweelati Pro APK Builder
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
 
 permissions:
   contents: read
@@ -16,34 +14,29 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Extract Project
         run: |
-          sudo apt-get update
-          sudo apt-get install -y unzip
-
           mkdir -p source
           unzip -q Tahweelati_CloudBuild_v1.5_source.zip -d source
-
           test -f source/Tahweelati/settings.gradle.kts
+          test -f source/Tahweelati/app/build.gradle.kts
 
-      - name: Detect Gradle Version
-        id: version
-        working-directory: source/Tahweelati
+      - name: Read Gradle Version
+        id: gradle
         run: |
-          URL=$(grep '^distributionUrl=' gradle/wrapper/gradle-wrapper.properties | cut -d '=' -f2-)
-          VERSION=$(echo "$URL" | grep -oE 'gradle-[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1 | sed 's/gradle-//')
-
+          FILE="source/Tahweelati/gradle/wrapper/gradle-wrapper.properties"
+          URL=$(sed -n 's/^distributionUrl=//p' "$FILE" | sed 's/\\:/\:/g')
+          VERSION=$(echo "$URL" | grep -oE 'gradle-[0-9]+(\.[0-9]+){1,2}' | head -1 | sed 's/gradle-//')
           if [ -z "$VERSION" ]; then
-            echo "Could not detect Gradle version"
-            cat gradle/wrapper/gradle-wrapper.properties
+            echo "Cannot detect Gradle version"
+            cat "$FILE"
             exit 1
           fi
-
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Detected Gradle version: $VERSION"
+          echo "Gradle version: $VERSION"
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -54,34 +47,27 @@ jobs:
       - name: Install Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: ${{ steps.version.outputs.version }}
+          gradle-version: ${{ steps.gradle.outputs.version }}
 
-      - name: Generate Missing Gradle Wrapper
+      - name: Build Debug APK
         working-directory: source/Tahweelati
         run: |
-          gradle wrapper \
-            --gradle-version "${{ steps.version.outputs.version }}" \
-            --distribution-type bin
+          gradle --no-daemon assembleDebug --stacktrace
 
-          chmod +x gradlew
-
-      - name: Build Tahweelati APK
-        working-directory: source/Tahweelati
-        run: ./gradlew assembleDebug --stacktrace
-
-      - name: Prepare APK
+      - name: Locate APK
         run: |
           mkdir -p release
-
+          find source/Tahweelati -type f -name "*.apk" -print
           APK=$(find source/Tahweelati/app/build/outputs/apk \
             -type f -name "*.apk" -print -quit)
 
           if [ -z "$APK" ]; then
-            echo "APK was not generated"
+            echo "No APK generated"
             exit 1
           fi
 
           cp "$APK" release/Tahweelati-Pro.apk
+          ls -lh release/
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -89,4 +75,3 @@ jobs:
           name: Tahweelati-Pro-APK
           path: release/Tahweelati-Pro.apk
           retention-days: 30
-          
